@@ -153,6 +153,13 @@ Errors:
 
 Warnings:
 
+* `role_email`: an exact local part of `admin`,
+  `contact`, `info`, `sales` or `support`. Review
+  whether a shared inbox is the intended contact;
+  it can be valid for a B2B customer.
+* `disposable_email`: an exact domain of
+  `mailinator.com`, `sharklasers.com` or `yopmail.com`.
+  Confirm the address is suitable for future messages.
 * `missing_email`: a phone but no email, so no
   confirmations or receipts.
 * `missing_name`, `name_looks_like_email`: no name at
@@ -215,6 +222,13 @@ comparing exports over time, not a grade.
   are accepted alongside `yes` and `no`.
 * Missing email alone is a warning when a phone
   exists; missing both is an error.
+* Role and disposable email checks are warnings,
+  never errors. They apply only to otherwise valid
+  email addresses and match case-insensitively.
+  The lists are deliberately short, not exhaustive.
+  Role matches do not strip plus tags, and domain
+  matches do not include subdomains or suffixes.
+  No network lookup is made.
 * Orders without spend and spend without orders are
   warnings, not errors: free orders, deleted orders
   and partial migrations can all explain them, but
@@ -243,9 +257,17 @@ comparing exports over time, not a grade.
 python3 -m unittest discover -s tests
 ```
 
-103 tests, zero dependencies. Samples live in
+111 tests, zero dependencies. Samples live in
 `samples/` and are covered by the test suite, so
 the numbers in this README cannot drift silently.
+
+The two email-warning lists live together near the
+top of `shopify_customer_doctor.py`. Extend them with
+lowercase exact entries and a regression test. The
+disposable entries are documented by
+[Mailinator](https://www.mailinator.com/documentation/docs/core/publicmailbox/),
+[Guerrilla Mail](https://www.guerrillamail.com/) and
+[YOPmail](https://yopmail.com/en/).
 
 ## License
 

@@ -83,6 +83,11 @@ PROVINCE_COUNTRIES = {"US", "CA", "AU"}
 TRUE_VALUES = {"yes", "true", "1", "y"}
 FALSE_VALUES = {"no", "false", "0", "n", ""}
 
+# Warning-only exact matches. Extend with lowercase entries and tests.
+ROLE_EMAIL_LOCAL_PARTS = {"admin", "contact", "info", "sales", "support"}
+DISPOSABLE_EMAIL_DOMAINS = {
+    "mailinator.com", "sharklasers.com", "yopmail.com"}
+
 
 class UsageError(Exception):
     pass
@@ -222,13 +227,26 @@ def audit(rows, opts=None):
                 "The name and email columns were probably "
                 "swapped on import; move the address to Email.")
         if email:
+            key = email.lower()
             if not valid_email(email):
                 add("error", "invalid_email", row, label,
                     "Email %r does not look like an email address"
                     % email,
                     "Fix the address; mail to it will bounce and "
                     "hurt sender reputation.")
-            key = email.lower()
+            else:
+                local, _, domain = key.partition("@")
+                if local in ROLE_EMAIL_LOCAL_PARTS:
+                    add("warning", "role_email", row, label,
+                        "Email %r uses a role-based local part" % email,
+                        "Confirm a shared inbox is appropriate; keep "
+                        "it when it is the intended business contact.")
+                if domain in DISPOSABLE_EMAIL_DOMAINS:
+                    add("warning", "disposable_email", row, label,
+                        "Email domain %r is on the built-in "
+                        "disposable-domain list" % domain,
+                        "Confirm this address is suitable for future "
+                        "messages; request a lasting address if needed.")
             if key in seen_emails:
                 add("error", "duplicate_email", row, label,
                     "Email %s already appears on row %d; Shopify "
