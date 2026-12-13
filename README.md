@@ -96,6 +96,13 @@ Default address countries:
   XX       1
   CA       1
 
+Marketing consent by country:
+  (none)   Customers: 4  Email: 2  SMS: 1
+  US       Customers: 3  Email: 3  SMS: 2
+  UNITED STATES Customers: 1  Email: 0  SMS: 0
+  XX       Customers: 1  Email: 0  SMS: 0
+  CA       Customers: 1  Email: 1  SMS: 0
+
 Top fixes:
   invalid_zip x2
   duplicate_email x1
@@ -116,6 +123,17 @@ The other bundled samples:
 * `samples/warnings-only.csv`: 2 customers, 0 errors,
   6 warnings, health 40/100, exit 0 by default and
   exit 1 with `--strict`.
+
+Text and JSON reports include marketing consent counts
+by default address country. In JSON,
+`summary.consent_by_country` maps each country to
+`customers`, `accepts_email_marketing` and
+`accepts_sms_marketing` counts. Country values are
+trimmed and uppercased; missing countries use `(none)`.
+Each export row counts once, including rows with
+findings. Consent counts use the same yes/no rules as
+the overall totals; invalid flags are excluded from
+the yes counts and still reported as findings.
 
 ## What it checks
 
@@ -243,7 +261,7 @@ comparing exports over time, not a grade.
 python3 -m unittest discover -s tests
 ```
 
-103 tests, zero dependencies. Samples live in
+109 tests, zero dependencies. Samples live in
 `samples/` and are covered by the test suite, so
 the numbers in this README cannot drift silently.
 

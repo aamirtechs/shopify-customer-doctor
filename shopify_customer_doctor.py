@@ -522,15 +522,25 @@ def summarize(rows, findings):
     denom = max(len(rows), 1)
     health = max(0, 100 - (100 * len(errors)
                            + 20 * len(warnings)) // denom)
-    email_yes = sum(1 for r in rows
-                    if parse_yes_no(r.get("accepts_email")) is True)
-    sms_yes = sum(1 for r in rows
-                  if parse_yes_no(r.get("accepts_sms")) is True)
+    consent_by_country = {}
+    for r in rows:
+        country = (r.get("addr_country") or "").strip().upper() or "(none)"
+        counts = consent_by_country.setdefault(country, {
+            "customers": 0, "accepts_email_marketing": 0,
+            "accepts_sms_marketing": 0})
+        counts["customers"] += 1
+        if parse_yes_no(r.get("accepts_email")) is True:
+            counts["accepts_email_marketing"] += 1
+        if parse_yes_no(r.get("accepts_sms")) is True:
+            counts["accepts_sms_marketing"] += 1
+    email_yes = sum(counts["accepts_email_marketing"]
+                    for counts in consent_by_country.values())
+    sms_yes = sum(counts["accepts_sms_marketing"]
+                  for counts in consent_by_country.values())
     tax_yes = sum(1 for r in rows
                   if parse_yes_no(r.get("tax_exempt")) is True)
-    countries = Counter(
-        (r.get("addr_country") or "").strip().upper() or "(none)"
-        for r in rows)
+    countries = Counter({country: counts["customers"]
+                         for country, counts in consent_by_country.items()})
     total_spent = Decimal("0")
     total_orders = 0
     for r in rows:
@@ -552,6 +562,9 @@ def summarize(rows, findings):
         "tax_exempt": tax_yes,
         "duplicate_email_customers": dup_groups,
         "countries": dict(countries.most_common()),
+        "consent_by_country": {
+            country: consent_by_country[country]
+            for country, _ in countries.most_common()},
         "total_spent_sum": money_str(total_spent),
         "total_orders_sum": total_orders,
         "findings_by_code": dict(by_code.most_common()),
@@ -578,6 +591,13 @@ def render_text(summary, findings, opts):
         lines.append("Default address countries:")
         for code, count in summary["countries"].items():
             lines.append("  %-8s %d" % (code, count))
+        lines.append("")
+        lines.append("Marketing consent by country:")
+        for code, counts in summary["consent_by_country"].items():
+            lines.append("  %-8s Customers: %d  Email: %d  SMS: %d"
+                         % (code, counts["customers"],
+                            counts["accepts_email_marketing"],
+                            counts["accepts_sms_marketing"]))
     if findings:
         lines.append("")
         lines.append("Top fixes:")
