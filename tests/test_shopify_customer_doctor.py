@@ -199,6 +199,51 @@ class TestEmailAndContact(unittest.TestCase):
         self.assertIn("name_looks_like_email", codes(f))
 
 
+class TestEmailWarnings(unittest.TestCase):
+    def test_role_email_warnings(self):
+        for local in ("admin", "contact", "info", "sales", "support"):
+            with self.subTest(local=local):
+                email = local + "@example.com"
+                _, findings = audit_rows([base_row(Email=email)])
+                self.assertEqual(codes(findings), ["role_email"])
+                self.assertEqual(findings[0].severity, "warning")
+                self.assertEqual(findings[0].row, 2)
+                self.assertEqual(findings[0].customer, email)
+
+    def test_disposable_email_warnings(self):
+        for domain in ("mailinator.com", "sharklasers.com", "yopmail.com"):
+            with self.subTest(domain=domain):
+                _, findings = audit_rows([base_row(
+                    Email="jane@" + domain)])
+                self.assertEqual(codes(findings), ["disposable_email"])
+                self.assertEqual(findings[0].severity, "warning")
+
+    def test_email_warnings_case_and_whitespace(self):
+        _, findings = audit_rows([base_row(
+            Email="  InFo@MAILINATOR.COM\t")])
+        self.assertEqual(codes(findings), ["role_email", "disposable_email"])
+        self.assertTrue(all(f.severity == "warning" for f in findings))
+        self.assertTrue(all(f.customer == "InFo@MAILINATOR.COM"
+                            for f in findings))
+
+    def test_email_warnings_do_not_match_similar_addresses(self):
+        for email in ("jane@example.com", "information@example.com",
+                      "salesperson@example.com", "supportive@example.com",
+                      "info+orders@example.com", "jane@sales.example.com",
+                      "jane@notmailinator.com", "jane@sub.mailinator.com",
+                      "jane@mailinator.com.example.org"):
+            with self.subTest(email=email):
+                _, findings = audit_rows([base_row(Email=email)])
+                self.assertEqual(findings, [])
+
+    def test_email_warnings_skip_invalid_addresses(self):
+        for email in ("info@@mailinator.com", "info@mailinator..com",
+                      "info@ mailinator.com", "info@"):
+            with self.subTest(email=email):
+                _, findings = audit_rows([base_row(Email=email)])
+                self.assertEqual(codes(findings), ["invalid_email"])
+
+
 class TestConsentAndPhone(unittest.TestCase):
     def test_email_marketing_no_email(self):
         _, f = audit_rows([base_row(Email="")])
@@ -630,6 +675,42 @@ class TestSummaryAndCli(unittest.TestCase):
         self.assertEqual(data["tool"], "shopify-customer-doctor")
         self.assertEqual(data["summary"]["errors"], 1)
         self.assertEqual(data["findings"][0]["code"], "invalid_email")
+
+    def test_cli_email_warnings_exit_codes(self):
+        for args, expected in (([], 0), (["--check"], 0),
+                               (["--strict"], 1),
+                               (["--fail-on", "warning"], 1),
+                               (["--fail-on", "never"], 0)):
+            with self.subTest(args=args):
+                code, out, err = self.run_cli(
+                    [base_row(Email="info@mailinator.com")], *args)
+                self.assertEqual(code, expected)
+                self.assertEqual(err, "")
+                self.assertIn("[WARNING] role_email", out)
+                self.assertIn("[WARNING] disposable_email", out)
+
+    def test_cli_email_warnings_json(self):
+        code, out, _ = self.run_cli(
+            [base_row(Email="info@mailinator.com")], "--json")
+        self.assertEqual(code, 0)
+        report = json.loads(out)
+        self.assertEqual(report["summary"]["errors"], 0)
+        self.assertEqual(report["summary"]["warnings"], 2)
+        self.assertEqual(report["summary"]["health_score"], 60)
+        self.assertEqual([f["code"] for f in report["findings"]],
+                         ["role_email", "disposable_email"])
+        self.assertTrue(all(f["severity"] == "warning"
+                            for f in report["findings"]))
+
+    def test_cli_email_warnings_csv(self):
+        code, out, _ = self.run_cli(
+            [base_row(Email="info@mailinator.com")], "--format", "csv")
+        self.assertEqual(code, 0)
+        findings = list(csv.DictReader(io.StringIO(out)))
+        self.assertEqual([f["code"] for f in findings],
+                         ["role_email", "disposable_email"])
+        self.assertEqual([f["severity"] for f in findings],
+                         ["warning", "warning"])
 
     def test_cli_csv_format(self):
         code, out, _ = self.run_cli([base_row(Email="bad")],

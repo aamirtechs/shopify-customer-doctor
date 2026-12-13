@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+* Add warning-only checks for a short list of role
+  email local parts and disposable email domains.
+  Matches are exact and case-insensitive, and apply
+  only to otherwise valid email addresses. The lists
+  require no network calls or dependencies.
+
 ## 1.0.0 - 2026-12-13
 
 Initial release.
