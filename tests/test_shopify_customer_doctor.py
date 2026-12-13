@@ -545,6 +545,19 @@ class TestSuspectDuplicates(unittest.TestCase):
 
 
 class TestSummaryAndCli(unittest.TestCase):
+    def consent_rows(self):
+        rows = []
+        for index, (country, email, sms) in enumerate([
+                ("US", "yes", "no"), ("CA", "yes", "yes"),
+                (" ca ", "no", "yes"), ("", "", "")]):
+            rows.append(base_row(
+                Email="customer%d@example.com" % index,
+                Phone="+151255501%02d" % index,
+                **{"Default Address Country Code": country,
+                   "Accepts Email Marketing": email,
+                   "Accepts SMS Marketing": sms}))
+        return rows
+
     def run_cli(self, rows, *args):
         path = write_csv(rows)
         out, err = io.StringIO(), io.StringIO()
@@ -584,6 +597,73 @@ class TestSummaryAndCli(unittest.TestCase):
         self.assertEqual(summary["total_orders_sum"], 6)
         self.assertEqual(summary["total_spent_sum"], "299.98")
         self.assertEqual(summary["countries"], {"US": 2})
+
+    def test_consent_by_country_counts(self):
+        rows, findings = audit_rows(self.consent_rows())
+        summary = doc.summarize(rows, findings)
+        self.assertEqual(summary["consent_by_country"], {
+            "CA": {"customers": 2, "accepts_email_marketing": 1,
+                   "accepts_sms_marketing": 2},
+            "US": {"customers": 1, "accepts_email_marketing": 1,
+                   "accepts_sms_marketing": 0},
+            "(none)": {"customers": 1, "accepts_email_marketing": 0,
+                       "accepts_sms_marketing": 0}})
+        self.assertEqual(summary["accepts_email_marketing"], 2)
+        self.assertEqual(summary["accepts_sms_marketing"], 2)
+        self.assertEqual(summary["countries"],
+                         {"CA": 2, "US": 1, "(none)": 1})
+
+    def test_consent_by_country_single_country_and_boolean_aliases(self):
+        rows, findings = audit_rows([
+            base_row(**{"Accepts Email Marketing": " TRUE ",
+                        "Accepts SMS Marketing": "1"}),
+            base_row(**{"Accepts Email Marketing": "n",
+                        "Accepts SMS Marketing": "Y"}),
+            base_row(**{"Accepts Email Marketing": "",
+                        "Accepts SMS Marketing": ""})])
+        summary = doc.summarize(rows, findings)
+        self.assertEqual(summary["consent_by_country"], {
+            "US": {"customers": 3, "accepts_email_marketing": 1,
+                   "accepts_sms_marketing": 2}})
+
+    def test_consent_by_country_invalid_flags_are_not_yes(self):
+        rows, findings = audit_rows([base_row(**{
+            "Accepts Email Marketing": "maybe",
+            "Accepts SMS Marketing": "sometimes"})])
+        summary = doc.summarize(rows, findings)
+        self.assertEqual(summary["consent_by_country"], {
+            "US": {"customers": 1, "accepts_email_marketing": 0,
+                   "accepts_sms_marketing": 0}})
+        self.assertEqual(codes(findings).count("invalid_marketing_value"), 2)
+
+    def test_consent_by_country_empty_export(self):
+        code, out, _ = self.run_cli([], "--json")
+        self.assertEqual(code, 0)
+        summary = json.loads(out)["summary"]
+        self.assertEqual(summary["consent_by_country"], {})
+        self.assertEqual(summary["customers"], 0)
+        self.assertEqual(summary["accepts_email_marketing"], 0)
+        self.assertEqual(summary["accepts_sms_marketing"], 0)
+        code, out, _ = self.run_cli([])
+        self.assertEqual(code, 0)
+        self.assertNotIn("Marketing consent by country:", out)
+
+    def test_cli_json_consent_by_country(self):
+        code, out, _ = self.run_cli(self.consent_rows(), "--json")
+        self.assertEqual(code, 0)
+        counts = json.loads(out)["summary"]["consent_by_country"]
+        self.assertEqual(counts["CA"], {
+            "customers": 2, "accepts_email_marketing": 1,
+            "accepts_sms_marketing": 2})
+        self.assertEqual(counts["(none)"]["customers"], 1)
+
+    def test_cli_text_consent_by_country(self):
+        code, out, _ = self.run_cli(self.consent_rows())
+        self.assertEqual(code, 0)
+        self.assertIn("Marketing consent by country:", out)
+        self.assertRegex(out, r"(?m)^\s+CA\s+Customers: 2  Email: 1  SMS: 2$")
+        self.assertRegex(out, r"(?m)^\s+US\s+Customers: 1  Email: 1  SMS: 0$")
+        self.assertRegex(out, r"(?m)^\s+\(none\)\s+Customers: 1  Email: 0  SMS: 0$")
 
     def test_cli_clean_exit_0(self):
         code, out, _ = self.run_cli([base_row()])

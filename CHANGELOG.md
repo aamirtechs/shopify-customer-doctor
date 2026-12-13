@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+* Add customer, email consent and SMS consent counts
+  by default address country to text reports and
+  JSON's `summary.consent_by_country`. Missing
+  countries use `(none)`; invalid consent flags do
+  not count as yes. Existing findings and exit codes
+  are unchanged.
+
 ## 1.0.0 - 2026-12-13
 
 Initial release.
