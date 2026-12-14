@@ -76,6 +76,19 @@ or above the fail level, 2 file or usage error
 Marketing, Total Spent or Total Orders columns, so
 the file is not a Shopify customers export).
 
+## Compare two exports
+
+`python3 shopify_customer_doctor.py samples/sample.csv --diff samples/clean.csv`
+
+The report lists added and removed emails and shows
+old and new values for email and SMS consent, total
+orders and tags. Matching ignores email case and blank
+emails. Shared duplicates are marked ambiguous.
+Only columns present in both files are compared,
+using trimmed values. JSON adds a `diff` object and CSV
+adds informational `diff_` rows. Only the new file's
+audit determines the score and exit status.
+
 ## Example
 
 Real output from the bundled messy sample
@@ -243,7 +256,7 @@ comparing exports over time, not a grade.
 python3 -m unittest discover -s tests
 ```
 
-103 tests, zero dependencies. Samples live in
+105 tests, zero dependencies. Samples live in
 `samples/` and are covered by the test suite, so
 the numbers in this README cannot drift silently.
 
