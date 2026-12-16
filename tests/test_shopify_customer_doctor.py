@@ -418,6 +418,11 @@ class TestTotals(unittest.TestCase):
                                        "Total Orders": "0"})])
         self.assertEqual(f, [])
 
+    def test_large_total_spent_formats_without_quantize_overflow(self):
+        amount, error = doc.parse_money("100000000000000000000000000.75")
+        self.assertIsNone(error)
+        self.assertEqual(doc.money_str(amount), "100000000000000000000000000.75")
+
     def test_invalid_total_spent_symbol(self):
         _, f = audit_rows([base_row(**{"Total Spent": "$149.99"})])
         self.assertIn("invalid_total_spent", codes(f))
