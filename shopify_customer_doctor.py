@@ -151,7 +151,7 @@ def normalize_phone(raw):
 
 
 def money_str(value):
-    return format(value.quantize(Decimal("0.01")), "f")
+    return format(value, ".2f")
 
 
 class Finding:

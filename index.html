@@ -509,7 +509,7 @@ function decAdd28(a, b) {
   return { neg: neg, coeff: coeff, exp: resultExp };
 }
 function moneyStr(value) {
-  // format(value.quantize(Decimal("0.01")), "f"), context precision 28.
+  // format(value, ".2f") with half-even rounding.
   var shift = value.exp + 2;
   var coeff;
   if (shift >= 0) {
@@ -532,7 +532,6 @@ function moneyStr(value) {
       coeff = kept;
     }
   }
-  if (coeff.toString().length > 28) throw new Error("InvalidOperation");
   var s = coeff.toString();
   while (s.length < 3) s = "0" + s;
   return (value.neg ? "-" : "") + s.slice(0, s.length - 2) + "." +
