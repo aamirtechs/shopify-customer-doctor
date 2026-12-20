@@ -350,26 +350,76 @@ var FIELD_HEADERS = [
   ["first_name", ["first name"]],
   ["last_name", ["last name"]],
   ["email", ["email"]],
-  ["accepts_email", ["accepts email marketing"]],
-  ["addr_company", ["default address company"]],
-  ["addr_address1", ["default address address1"]],
-  ["addr_address2", ["default address address2"]],
-  ["addr_city", ["default address city"]],
+  ["accepts_email", ["accepts email marketing",
+                     "email marketing: status",
+                     "email marketing status"]],
+  ["addr_company", ["default address company",
+                    "address: company", "address company"]],
+  ["addr_address1", ["default address address1",
+                     "address: address1", "address address1",
+                     "address: line 1", "address line 1"]],
+  ["addr_address2", ["default address address2",
+                     "address: address2", "address address2",
+                     "address: line 2", "address line 2"]],
+  ["addr_city", ["default address city",
+                 "address: city", "address city"]],
   ["addr_province", ["default address province code",
-                     "default address province"]],
+                     "default address province",
+                     "address: province code",
+                     "address province code",
+                     "address: province", "address province"]],
   ["addr_country", ["default address country code",
-                    "default address country"]],
+                    "default address country",
+                    "address: country code",
+                    "address country code",
+                    "address: country", "address country"]],
   ["addr_zip", ["default address zip",
-                "default address postal code"]],
-  ["addr_phone", ["default address phone"]],
+                "default address postal code",
+                "address: zip", "address zip",
+                "address: postal code", "address postal code"]],
+  ["addr_phone", ["default address phone",
+                  "address: phone", "address phone"]],
   ["phone", ["phone"]],
-  ["accepts_sms", ["accepts sms marketing"]],
+  ["accepts_sms", ["accepts sms marketing",
+                   "sms marketing: status",
+                   "sms marketing status"]],
   ["total_spent", ["total spent"]],
   ["total_orders", ["total orders"]],
   ["note", ["note"]],
   ["tax_exempt", ["tax exempt"]],
   ["tags", ["tags"]]
 ];
+var ADDRESS_FIELDS = ["addr_company", "addr_address1", "addr_address2",
+                      "addr_city", "addr_province", "addr_country",
+                      "addr_zip", "addr_phone"];
+var MATRIXIFY_ADDRESS_HEADERS = {};
+["address: company", "address company",
+ "address: address1", "address address1",
+ "address: line 1", "address line 1",
+ "address: address2", "address address2",
+ "address: line 2", "address line 2",
+ "address: city", "address city",
+ "address: province code", "address province code",
+ "address: province", "address province",
+ "address: country code", "address country code",
+ "address: country", "address country",
+ "address: zip", "address zip",
+ "address: postal code", "address postal code",
+ "address: phone", "address phone"].forEach(function (h) {
+  MATRIXIFY_ADDRESS_HEADERS[h] = true;
+});
+var MATRIXIFY_MARKER_HEADERS = ["top row", "address is default",
+                                "address: default", "address default"];
+var MARKETING_STATUS_HEADERS = {
+  accepts_email: ["email marketing: status",
+                  "email marketing status"],
+  accepts_sms: ["sms marketing: status",
+                "sms marketing status"]
+};
+var MARKETING_STATUS_VALUES = {
+  subscribed: "yes", unsubscribed: "no", not_subscribed: "no",
+  never_subscribed: "no", pending: "no", redacted: "no"
+};
 var REQUIRED_FIELDS = ["email", "accepts_email", "total_spent",
                        "total_orders"];
 var EMAIL_RE = new RegExp("^[^@" + PY_WS_CLASS + "]+@[^@" + PY_WS_CLASS +
@@ -1082,10 +1132,15 @@ function loadRows(inputText) {
   var header = records[0].map(function (h) { return pyStrip(h); });
   var lower = header.map(function (h) { return h.toLowerCase(); });
   var colFor = {};
+  var matched = {};
   FIELD_HEADERS.forEach(function (pair) {
     for (var i = 0; i < pair[1].length; i++) {
       var idx = lower.indexOf(pair[1][i]);
-      if (idx >= 0) { colFor[pair[0]] = idx; break; }
+      if (idx >= 0) {
+        colFor[pair[0]] = idx;
+        matched[pair[0]] = pair[1][i];
+        break;
+      }
     }
   });
   var missing = REQUIRED_FIELDS.filter(function (f) {
@@ -1095,6 +1150,18 @@ function loadRows(inputText) {
     throw UsageError("missing required column(s): " + missing.join(", ") +
       ". This does not look like a Shopify customers export.");
   }
+  var isMatrixify = ADDRESS_FIELDS.some(function (f) {
+    return MATRIXIFY_ADDRESS_HEADERS[matched[f]] === true;
+  });
+  var topRowCol = null;
+  for (var mi = 0; mi < MATRIXIFY_MARKER_HEADERS.length; mi++) {
+    var midx = lower.indexOf(MATRIXIFY_MARKER_HEADERS[mi]);
+    if (midx >= 0) {
+      isMatrixify = true;
+      if (MATRIXIFY_MARKER_HEADERS[mi] === "top row") topRowCol = midx;
+      break;
+    }
+  }
   var rows = [];
   for (var i = 1; i < records.length; i++) {
     var cells = records[i];
@@ -1103,11 +1170,60 @@ function loadRows(inputText) {
                    _extra_cells: Math.max(0, cells.length - header.length) };
     Object.keys(colFor).forEach(function (field) {
       var col = colFor[field];
-      record[field] = col < cells.length ? cells[col] : "";
+      var value = col < cells.length ? cells[col] : "";
+      var statusHeaders = MARKETING_STATUS_HEADERS[field];
+      if (statusHeaders && statusHeaders.indexOf(matched[field]) >= 0) {
+        var status = pyStrip(value || "").toLowerCase();
+        if (Object.prototype.hasOwnProperty.call(
+              MARKETING_STATUS_VALUES, status))
+          value = MARKETING_STATUS_VALUES[status];
+      }
+      record[field] = value;
     });
+    if (topRowCol !== null) {
+      var rawTop = topRowCol < cells.length
+        ? pyStrip(cells[topRowCol]).toLowerCase() : "";
+      if (TRUE_VALUES[rawTop]) record._topRow = true;
+      else if (["false", "no", "0", "n"].indexOf(rawTop) >= 0)
+        record._topRow = false;
+    }
     rows.push(record);
   }
+  if (isMatrixify) rows = collapseMatrixifyRows(rows);
+  else rows.forEach(function (r) { delete r._topRow; });
   return rows;
+}
+function matrixifyIdentity(record) {
+  var email = pyStrip(record.email || "").toLowerCase();
+  if (email) return "email\u0000" + email;
+  var name = [pyStrip(record.first_name || ""),
+              pyStrip(record.last_name || "")]
+    .filter(function (p) { return p; }).join(" ").toLowerCase();
+  var phone = phoneDigits(record.phone || record.addr_phone || "");
+  if (name && phone)
+    return "name-phone\u0000" + name + "\u0000" +
+      Array.from(phone).slice(-10).join("");
+  if (name) return "name\u0000" + name;
+  return null;
+}
+function collapseMatrixifyRows(rows) {
+  var kept = [], seen = {};
+  rows.forEach(function (record) {
+    var isContinuation = record._topRow === false;
+    var identity = matrixifyIdentity(record);
+    var hasAddress = ADDRESS_FIELDS.some(function (f) {
+      return pyStrip(record[f] || "") !== "";
+    });
+    if (kept.length && isContinuation) return;
+    if (identity !== null && hasAddress &&
+        Object.prototype.hasOwnProperty.call(seen, identity)) return;
+    if (identity !== null &&
+        !Object.prototype.hasOwnProperty.call(seen, identity))
+      seen[identity] = record;
+    kept.push(record);
+  });
+  kept.forEach(function (r) { delete r._topRow; });
+  return kept;
 }
 window.runTool = function (inputText, options) {
   options = options || {};

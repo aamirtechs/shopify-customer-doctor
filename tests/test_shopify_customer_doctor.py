@@ -668,6 +668,128 @@ class TestSummaryAndCli(unittest.TestCase):
         self.assertNotIn("more (use --verbose)", out)
 
 
+MX_HEADER = ["Email", "First Name", "Last Name", "Phone",
+             "Accepts Email Marketing", "Accepts SMS Marketing",
+             "Total Spent", "Total Orders", "Tax Exempt", "Tags",
+             "Note",
+             "Address: Company", "Address: Address1",
+             "Address: Address2", "Address: City",
+             "Address: Province Code", "Address: Country Code",
+             "Address: Zip", "Address: Phone"]
+
+
+def mx_row(**over):
+    row = {h: "" for h in MX_HEADER}
+    row.update({
+        "Email": "jane@example.com", "First Name": "Jane",
+        "Last Name": "Doe", "Phone": "+15125550100",
+        "Accepts Email Marketing": "yes",
+        "Accepts SMS Marketing": "yes",
+        "Total Spent": "149.99", "Total Orders": "3",
+        "Tax Exempt": "no", "Tags": "vip",
+        "Address: Address1": "1 Main St", "Address: City": "Austin",
+        "Address: Province Code": "TX",
+        "Address: Country Code": "US", "Address: Zip": "78701",
+    })
+    row.update(over)
+    return row
+
+
+def audit_mx_rows(rows, header=MX_HEADER):
+    path = write_csv(rows, header=header)
+    try:
+        loaded, _ = doc.load_rows(path)
+    finally:
+        os.unlink(path)
+    return loaded, doc.audit(loaded)
+
+
+def blank_mx_address(row):
+    for h in MX_HEADER:
+        if h.startswith("Address:"):
+            row[h] = ""
+    return row
+
+
+class TestMatrixify(unittest.TestCase):
+    def test_matrixify_fixture_audits_clean(self):
+        rows, findings = audit_mx_rows([mx_row()])
+        self.assertEqual(findings, [])
+        self.assertEqual(rows[0]["addr_city"], "Austin")
+        self.assertEqual(rows[0]["addr_country"], "US")
+        summary = doc.summarize(rows, findings)
+        self.assertEqual(summary["customers"], 1)
+        self.assertEqual(summary["countries"], {"US": 1})
+        self.assertEqual(summary["total_spent_sum"], "149.99")
+
+    def test_matrixify_cli_exit_0(self):
+        path = write_csv([mx_row()], header=MX_HEADER)
+        out = io.StringIO()
+        try:
+            with redirect_stdout(out):
+                code = doc.main([path])
+        finally:
+            os.unlink(path)
+        self.assertEqual(code, 0)
+        self.assertIn("Customers: 1", out.getvalue())
+
+    def test_matrixify_second_address_row_not_duplicate(self):
+        # The second row carries a broken second address; only the
+        # first address row is audited, so it stays silent.
+        rows, findings = audit_mx_rows([
+            mx_row(),
+            mx_row(**{"Address: Address1": "",
+                     "Address: City": "Denver",
+                     "Address: Zip": "bad!zip"})])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["addr_city"], "Austin")
+        self.assertNotIn("duplicate_email", codes(findings))
+        self.assertEqual(findings, [])
+
+    def test_matrixify_address_checks_use_first_address(self):
+        _, findings = audit_mx_rows([mx_row(**{
+            "Address: Address1": "", "Address: Zip": ""})])
+        self.assertIn("incomplete_default_address", codes(findings))
+
+    def test_matrixify_no_colon_address_headers(self):
+        header = ["Address Company" if h == "Address: Company"
+                  else "Address Line 1" if h == "Address: Address1"
+                  else "Address Line 2" if h == "Address: Address2"
+                  else h.replace("Address: ", "Address ")
+                  for h in MX_HEADER]
+        row = mx_row()
+        renamed = {new: row[old]
+                   for old, new in zip(MX_HEADER, header)}
+        rows, findings = audit_mx_rows([renamed], header=header)
+        self.assertEqual(findings, [])
+        self.assertEqual(rows[0]["addr_address1"], "1 Main St")
+
+    def test_matrixify_marketing_status_columns(self):
+        header = ["Email Marketing: Status"
+                  if h == "Accepts Email Marketing"
+                  else "SMS Marketing: Status"
+                  if h == "Accepts SMS Marketing" else h
+                  for h in MX_HEADER]
+        row = mx_row(**{"Email Marketing: Status": "subscribed",
+                        "SMS Marketing: Status": "not_subscribed"})
+        # mx_row only knows the Accepts spellings; fill by position.
+        values = [row.get(h, "") for h in MX_HEADER]
+        renamed = dict(zip(header, values))
+        renamed["Email Marketing: Status"] = "subscribed"
+        renamed["SMS Marketing: Status"] = "not_subscribed"
+        rows, findings = audit_mx_rows([renamed], header=header)
+        self.assertEqual(findings, [])
+        self.assertEqual(rows[0]["accepts_email"], "yes")
+        self.assertEqual(rows[0]["accepts_sms"], "no")
+
+    def test_matrixify_no_address_repeat_still_duplicate(self):
+        rows, findings = audit_mx_rows([
+            blank_mx_address(mx_row()),
+            blank_mx_address(mx_row())])
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(codes(findings).count("duplicate_email"), 1)
+
+
 class TestSamples(unittest.TestCase):
     def sample(self, name):
         path = os.path.join(os.path.dirname(__file__), "..",

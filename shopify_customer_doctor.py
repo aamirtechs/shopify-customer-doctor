@@ -19,30 +19,98 @@ from decimal import Decimal, InvalidOperation
 
 VERSION = "1.0.0"
 
-# canonical field -> accepted header spellings (lowercase)
+# Canonical field -> accepted header spellings (lowercase). Native
+# Shopify spellings come first, then the Matrixify alias set:
+# Matrixify address columns are prefixed with "Address:" (for
+# example "Address: Province Code"), and the same columns without
+# the colon ("Address Province Code", "Address Line 1") are also
+# accepted, as current Matrixify templates write them.
 FIELD_HEADERS = {
     "first_name": ["first name"],
     "last_name": ["last name"],
     "email": ["email"],
-    "accepts_email": ["accepts email marketing"],
-    "addr_company": ["default address company"],
-    "addr_address1": ["default address address1"],
-    "addr_address2": ["default address address2"],
-    "addr_city": ["default address city"],
+    "accepts_email": ["accepts email marketing",
+                      "email marketing: status",
+                      "email marketing status"],
+    "addr_company": ["default address company",
+                     "address: company", "address company"],
+    "addr_address1": ["default address address1",
+                      "address: address1", "address address1",
+                      "address: line 1", "address line 1"],
+    "addr_address2": ["default address address2",
+                      "address: address2", "address address2",
+                      "address: line 2", "address line 2"],
+    "addr_city": ["default address city",
+                  "address: city", "address city"],
     "addr_province": ["default address province code",
-                      "default address province"],
+                      "default address province",
+                      "address: province code",
+                      "address province code",
+                      "address: province", "address province"],
     "addr_country": ["default address country code",
-                     "default address country"],
+                     "default address country",
+                     "address: country code",
+                     "address country code",
+                     "address: country", "address country"],
     "addr_zip": ["default address zip",
-                 "default address postal code"],
-    "addr_phone": ["default address phone"],
+                 "default address postal code",
+                 "address: zip", "address zip",
+                 "address: postal code", "address postal code"],
+    "addr_phone": ["default address phone",
+                   "address: phone", "address phone"],
     "phone": ["phone"],
-    "accepts_sms": ["accepts sms marketing"],
+    "accepts_sms": ["accepts sms marketing",
+                    "sms marketing: status",
+                    "sms marketing status"],
     "total_spent": ["total spent"],
     "total_orders": ["total orders"],
     "note": ["note"],
     "tax_exempt": ["tax exempt"],
     "tags": ["tags"],
+}
+ADDRESS_FIELDS = ["addr_company", "addr_address1", "addr_address2",
+                  "addr_city", "addr_province", "addr_country",
+                  "addr_zip", "addr_phone"]
+# Spellings that mark a file as a Matrixify export (multi-row layout:
+# one customer may span several rows, one per address). A native
+# export has exactly one row per customer, so its duplicate-email
+# reporting is unchanged.
+MATRIXIFY_ADDRESS_HEADERS = {
+    "address: company", "address company",
+    "address: address1", "address address1",
+    "address: line 1", "address line 1",
+    "address: address2", "address address2",
+    "address: line 2", "address line 2",
+    "address: city", "address city",
+    "address: province code", "address province code",
+    "address: province", "address province",
+    "address: country code", "address country code",
+    "address: country", "address country",
+    "address: zip", "address zip",
+    "address: postal code", "address postal code",
+    "address: phone", "address phone",
+}
+MATRIXIFY_MARKER_HEADERS = ["top row", "address is default",
+                            "address: default", "address default"]
+# Matrixify can write consent as a status word in the
+# "Email Marketing: Status" / "SMS Marketing: Status" columns
+# instead of yes/no in "Accepts ... Marketing". Only "subscribed"
+# counts as yes; the other named statuses count as no. Values
+# outside this map pass through untouched, so the native yes/no
+# checks (and their invalid-value errors) still apply to them.
+MARKETING_STATUS_HEADERS = {
+    "accepts_email": ("email marketing: status",
+                      "email marketing status"),
+    "accepts_sms": ("sms marketing: status",
+                    "sms marketing status"),
+}
+MARKETING_STATUS_VALUES = {
+    "subscribed": "yes",
+    "unsubscribed": "no",
+    "not_subscribed": "no",
+    "never_subscribed": "no",
+    "pending": "no",
+    "redacted": "no",
 }
 REQUIRED_FIELDS = ["email", "accepts_email", "total_spent",
                    "total_orders"]
@@ -622,6 +690,55 @@ def render_csv(findings):
     return buf.getvalue()
 
 
+def _matrixify_identity(record):
+    """Customer key for grouping Matrixify address rows: email
+    first, then name and phone, then name alone. None when the row
+    carries no usable identity."""
+    email = (record.get("email") or "").strip().lower()
+    if email:
+        return ("email", email)
+    name = " ".join(
+        p for p in ((record.get("first_name") or "").strip().lower(),
+                    (record.get("last_name") or "").strip().lower())
+        if p)
+    phone = phone_digits(record.get("phone")
+                         or record.get("addr_phone") or "")
+    if name and phone:
+        return ("name-phone", name, phone[-10:])
+    if name:
+        return ("name", name)
+    return None
+
+
+def _collapse_matrixify_rows(rows):
+    """Keep only the first address row per customer.
+
+    In a Matrixify export a customer with several addresses spans
+    several rows that repeat the customer columns. Only the first
+    of those rows is audited (taken as the default address), so the
+    extra address rows are dropped here instead of being reported
+    as duplicate customers. A repeat row with no address fields at
+    all is kept, so a genuine duplicate still reports as one.
+    """
+    kept = []
+    seen = {}
+    for record in rows:
+        is_continuation = record.get("_top_row") is False
+        identity = _matrixify_identity(record)
+        has_address = any((record.get(f) or "").strip()
+                          for f in ADDRESS_FIELDS)
+        if kept and is_continuation:
+            continue
+        if (identity is not None and identity in seen and has_address):
+            continue
+        if identity is not None and identity not in seen:
+            seen[identity] = record
+        kept.append(record)
+    for record in kept:
+        record.pop("_top_row", None)
+    return kept
+
+
 def load_rows(path):
     try:
         with open(path, newline="", encoding="utf-8-sig") as fh:
@@ -637,10 +754,12 @@ def load_rows(path):
     header = [h.strip() for h in header]
     lower = [h.lower() for h in header]
     col_for = {}
+    matched = {}
     for field, spellings in FIELD_HEADERS.items():
         for spelling in spellings:
             if spelling in lower:
                 col_for[field] = lower.index(spelling)
+                matched[field] = spelling
                 break
     missing = [f for f in REQUIRED_FIELDS if f not in col_for]
     if missing:
@@ -648,6 +767,16 @@ def load_rows(path):
             "missing required column(s): %s. This does not look "
             "like a Shopify customers export."
             % ", ".join(missing))
+    is_matrixify = any(
+        matched.get(field) in MATRIXIFY_ADDRESS_HEADERS
+        for field in ADDRESS_FIELDS)
+    top_row_col = None
+    for marker in MATRIXIFY_MARKER_HEADERS:
+        if marker in lower:
+            is_matrixify = True
+            if marker == "top row":
+                top_row_col = lower.index(marker)
+            break
     rows = []
     for idx, cells in enumerate(reader, start=2):
         if not any(c.strip() for c in cells):
@@ -655,8 +784,26 @@ def load_rows(path):
         record = {"_row": idx,
                   "_extra_cells": max(0, len(cells) - len(header))}
         for field, col in col_for.items():
-            record[field] = cells[col] if col < len(cells) else ""
+            value = cells[col] if col < len(cells) else ""
+            if matched.get(field) in MARKETING_STATUS_HEADERS.get(
+                    field, ()):
+                status = value.strip().lower()
+                if status in MARKETING_STATUS_VALUES:
+                    value = MARKETING_STATUS_VALUES[status]
+            record[field] = value
+        if top_row_col is not None:
+            raw_top = (cells[top_row_col].strip().lower()
+                       if top_row_col < len(cells) else "")
+            if raw_top in TRUE_VALUES:
+                record["_top_row"] = True
+            elif raw_top in ("false", "no", "0", "n"):
+                record["_top_row"] = False
         rows.append(record)
+    if is_matrixify:
+        rows = _collapse_matrixify_rows(rows)
+    else:
+        for record in rows:
+            record.pop("_top_row", None)
     return rows, header
 
 

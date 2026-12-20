@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+* Matrixify alias set: a Matrixify customers export
+  audits without renaming columns. Address columns
+  prefixed with `Address:` (Company, Address1,
+  Address2, City, Province Code, Country Code, Zip
+  and Phone) map onto the default address columns,
+  and the same columns without the colon are
+  accepted too. `Email Marketing: Status` and
+  `SMS Marketing: Status` columns are accepted in
+  place of the Accepts columns, with `subscribed`
+  counting as yes and the other named statuses
+  counting as no.
+* In a Matrixify file only the first address row
+  per customer is audited, taken as the default
+  address. Extra address rows are dropped at load
+  time instead of being reported as duplicate
+  customers, and the customer is counted once.
+  Native exports are unchanged: the clean,
+  warnings-only and sample files report as before.
+
 ## 1.0.0 - 2026-12-13
 
 Initial release.
