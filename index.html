@@ -33,12 +33,16 @@ footer a{color:var(--navy)}
 </style>
 </head>
 <body>
-<header><div class="wrap"><h1>Shopify Customer Doctor</h1><p>Audit a Shopify customers CSV export offline: duplicate emails, marketing consent contradictions, incomplete default addresses, spend and order count contradictions and bad data.</p></div></header>
+<header><div class="wrap"><h1>Shopify Customer Doctor</h1><p>Audit a Shopify customers CSV export offline: duplicate emails, marketing consent contradictions, incomplete default addresses, spend and order count contradictions and bad data. Optionally compare against an older export to list added, removed and changed customers.</p></div></header>
 <main><div class="card">
 <label for="file">Input CSV file</label>
 <input type="file" id="file" accept=".csv,text/csv">
 <label for="input">Or paste the Shopify customers CSV</label>
 <textarea id="input" spellcheck="false" placeholder="Paste a Shopify customers CSV here, or load the sample."></textarea>
+<label for="file2">Older export to compare against <span class="hint">(--diff OLD.csv, optional)</span></label>
+<input type="file" id="file2" accept=".csv,text/csv">
+<label for="input2">Or paste the older Shopify customers CSV</label>
+<textarea id="input2" spellcheck="false" style="min-height:120px" placeholder="Optional. Paste an older export here to list added, removed, ambiguous and changed customers by email. Leave blank for no comparison."></textarea>
 <label>Options</label>
 <div class="grid">
 <div><label for="opt-format">Output <span class="hint">(--format)</span></label><select id="opt-format"><option value="text">Text</option><option value="json">JSON</option><option value="csv">CSV</option></select></div>
@@ -61,6 +65,15 @@ var PY_WS_CLASS = "\\t\\n\\v\\f\\r \\x1c-\\x1f\\x85\\u00a0\\u1680\\u2000-\\u200a
 var PY_STRIP_RE = new RegExp("^[" + PY_WS_CLASS + "]+|[" + PY_WS_CLASS + "]+$", "g");
 var PY_SPACE_RE = new RegExp("[" + PY_WS_CLASS + "]");
 function pyStrip(s) { return String(s).replace(PY_STRIP_RE, ""); }
+function pyCasefold(s) {
+  return String(s)
+    .replace(/ß/g, "ss").replace(/ẞ/g, "ss")
+    .replace(/ﬀ/g, "ff").replace(/ﬁ/g, "fi").replace(/ﬂ/g, "fl")
+    .replace(/ﬃ/g, "ffi").replace(/ﬄ/g, "ffl")
+    .replace(/ﬅ/g, "st").replace(/ﬆ/g, "st")
+    .replace(/ς/g, "σ")
+    .toLowerCase();
+}
 function cpLen(s) { return Array.from(String(s)).length; }
 function padRightCp(s, w) { s = String(s); var n = cpLen(s); while (n < w) { s += " "; n++; } return s; }
 function padLeftCp(s, w) { s = String(s); var n = cpLen(s); while (n < w) { s = " " + s; n++; } return s; }
@@ -1033,13 +1046,83 @@ function csvField(value) {
   if (/[",\r\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
   return s;
 }
-function renderCsv(findings) {
+function diffCustomers(oldRows, newRows) {
+  function index(rows) {
+    var byEmail = new Map();
+    rows.forEach(function (row) {
+      var email = pyCasefold(pyStrip(row.email || ""));
+      if (email) {
+        if (!byEmail.has(email)) byEmail.set(email, []);
+        byEmail.get(email).push(row);
+      }
+    });
+    return byEmail;
+  }
+  var oldBy = index(oldRows), newBy = index(newRows);
+  var changed = {}, ambiguous = [];
+  var shared = Array.from(oldBy.keys())
+    .filter(function (email) { return newBy.has(email); })
+    .sort(cmpPyStr);
+  shared.forEach(function (email) {
+    if (oldBy.get(email).length !== 1 || newBy.get(email).length !== 1) {
+      ambiguous.push(email);
+      return;
+    }
+    var before = oldBy.get(email)[0], after = newBy.get(email)[0];
+    var fields = {};
+    ["accepts_email", "accepts_sms", "total_orders", "tags"]
+    .forEach(function (key) {
+      if (key in before && key in after) {
+        var a = pyStrip(before[key] || ""), b = pyStrip(after[key] || "");
+        if (a !== b) fields[key] = { old: a, new: b };
+      }
+    });
+    if (Object.keys(fields).length) changed[email] = fields;
+  });
+  return {
+    added: Array.from(newBy.keys())
+      .filter(function (email) { return !oldBy.has(email); })
+      .sort(cmpPyStr),
+    removed: Array.from(oldBy.keys())
+      .filter(function (email) { return !newBy.has(email); })
+      .sort(cmpPyStr),
+    changed: changed,
+    ambiguous: ambiguous
+  };
+}
+function diffLines(diff) {
+  var lines = [];
+  ["added", "removed", "ambiguous"].forEach(function (group) {
+    diff[group].forEach(function (email) {
+      lines.push([group, email,
+                  group.charAt(0).toUpperCase() + group.slice(1)]);
+    });
+  });
+  var labels = { accepts_email: "Accepts Email Marketing",
+                 accepts_sms: "Accepts SMS Marketing",
+                 total_orders: "Total Orders", tags: "Tags" };
+  Object.keys(diff.changed).forEach(function (email) {
+    var fields = diff.changed[email];
+    Object.keys(fields).forEach(function (key) {
+      lines.push(["changed", email, labels[key] + ": " +
+                  fields[key].old + " -> " + fields[key].new]);
+    });
+  });
+  return lines;
+}
+function renderCsv(findings, diff) {
   var lines = [["severity", "code", "row", "customer", "message", "fix"]
     .join(",")];
   findings.forEach(function (f) {
     lines.push([f.severity, f.code, f.row, f.customer, f.message, f.fix]
       .map(csvField).join(","));
   });
+  if (diff) {
+    diffLines(diff).forEach(function (line) {
+      lines.push(["info", "diff_" + line[0], "", line[1], line[2], ""]
+        .map(csvField).join(","));
+    });
+  }
   return lines.join("\r\n") + "\r\n";
 }
 function loadRows(inputText) {
@@ -1109,6 +1192,11 @@ function loadRows(inputText) {
   }
   return rows;
 }
+// window.runTool(inputText, options): inputText is the new customers CSV.
+// options.oldText is the older export CSV text (the CLI --diff OLD.csv
+// file); leave it undefined or null for no comparison. An empty string
+// still counts as a comparison file, so it errors like the CLI.
+// options.diffText and options.diff are accepted aliases for oldText.
 window.runTool = function (inputText, options) {
   options = options || {};
   try {
@@ -1125,23 +1213,39 @@ window.runTool = function (inputText, options) {
     var rows = loadRows(
       inputText === undefined || inputText === null ? ""
                                                     : String(inputText));
+    var oldText = options.oldText !== undefined ? options.oldText
+      : (options.diffText !== undefined ? options.diffText : options.diff);
+    var diff = null;
+    if (oldText !== undefined && oldText !== null) {
+      diff = diffCustomers(loadRows(String(oldText)), rows);
+    }
     var findings = audit(rows);
     var summary = summarize(rows, findings);
     var format = options.format || (options.json ? "json" : "text");
     if (format === "json") {
-      return pyJson({
+      var data = {
         tool: "shopify-customer-doctor", version: VERSION,
         summary: summary,
         findings: findings.map(function (f) {
           return { severity: f.severity, code: f.code, row: f.row,
                    customer: f.customer, message: f.message, fix: f.fix };
         })
-      }, 0) + "\n";
+      };
+      if (diff !== null) data.diff = diff;
+      return pyJson(data, 0) + "\n";
     }
-    if (format === "csv") return renderCsv(findings);
-    return renderText(summary, findings,
-                      { verbose: !!options.verbose,
-                        maxExamples: maxExamples });
+    if (format === "csv") return renderCsv(findings, diff);
+    var report = renderText(summary, findings,
+                            { verbose: !!options.verbose,
+                              maxExamples: maxExamples });
+    if (diff !== null) {
+      var lines = diffLines(diff).map(function (line) {
+        return line[1] + ": " + line[2];
+      });
+      report += "\nCustomer changes\n" +
+        (lines.length ? lines.join("\n") : "No changes") + "\n";
+    }
+    return report;
   } catch (e) {
     return "ERROR: " + e.message + "\n";
   }
@@ -1150,23 +1254,31 @@ window.runTool = function (inputText, options) {
 <script>
 var SAMPLE = "First Name,Last Name,Email,Accepts Email Marketing,Default Address Company,Default Address Address1,Default Address Address2,Default Address City,Default Address Province Code,Default Address Country Code,Default Address Zip,Default Address Phone,Phone,Accepts SMS Marketing,Total Spent,Total Orders,Note,Tax Exempt,Tags\nJane,Doe,jane@example.com,yes,,1 Main St,,Austin,TX,US,78701,,+15125550100,yes,149.99,3,,no,vip\nJane,Doe,JANE@example.com,yes,,,,,,,,,+15125550100,no,20.00,1,,no,vip\nBob,Smith,bob-at-example.com,yes,,,,,,,,,,yes,\"$1,200.00\",2.00,,maybe,\"wholesale,,wholesale\"\nPriya,Nair,,yes,,5 Palm Court,,Miami,ZZ,US,3310,,3055550144,yes,0.00,4,,yes,\nGhost,Record,,subscribed,,,,,,,,,,no,-10.00,-1,,no,\nAlex,Rivera,alex@example.com,no,,9 Oak Ave,,Denver,CO,United States,80202,,call-me-maybe,no,75.00,0,,no,\nAlex,Rivera,alex.rivera@example.com,yes,,9 Oak Ave,,Denver,co,us,80202,,+1 720-555-0180,no,75.00,1,,no,repeat\nAlex,Rivera,arivera@example.com,no,,,,,,,,,7205550180,no,10.00,1,,no,\n,,mystery@example.com,no,,1 Nowhere Lane,,Springfield,Illinois,XX,62701,,+12175550133,no,,,,no,\nlee@example.com,Lee,lee2@example.com,yes,,3 King St,,Toronto,ON,CA,12345,ext 44,+14165550177,no,42.00,1,,no,\n";
 var inputEl = document.getElementById("input");
+var input2El = document.getElementById("input2");
 var outEl = document.getElementById("out");
 var formatEl = document.getElementById("opt-format");
 var maxEl = document.getElementById("opt-max");
 var verboseEl = document.getElementById("opt-verbose");
 var lastReport = "";
-document.getElementById("file").addEventListener("change", function (ev) {
-  var f = ev.target.files && ev.target.files[0];
-  if (!f) return;
-  var reader = new FileReader();
-  reader.onload = function () { inputEl.value = String(reader.result || ""); };
-  reader.readAsText(f);
-});
+function bindFile(id, target) {
+  document.getElementById(id).addEventListener("change", function (ev) {
+    var f = ev.target.files && ev.target.files[0];
+    if (!f) return;
+    var reader = new FileReader();
+    reader.onload = function () {
+      target.value = String(reader.result || "");
+    };
+    reader.readAsText(f);
+  });
+}
+bindFile("file", inputEl);
+bindFile("file2", input2El);
 function runNow() {
   var options = {
     format: formatEl.value,
     maxExamples: maxEl.value,
-    verbose: verboseEl.checked
+    verbose: verboseEl.checked,
+    oldText: input2El.value === "" ? undefined : input2El.value
   };
   try {
     lastReport = window.runTool(inputEl.value, options);
@@ -1178,6 +1290,7 @@ function runNow() {
 }
 function loadSample() {
   inputEl.value = SAMPLE;
+  input2El.value = "";
   formatEl.value = "text";
   maxEl.value = "3";
   verboseEl.checked = false;
