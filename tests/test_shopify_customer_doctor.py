@@ -555,6 +555,42 @@ class TestSummaryAndCli(unittest.TestCase):
             os.unlink(path)
         return code, out.getvalue(), err.getvalue()
 
+    def test_customer_diff(self):
+        old = write_csv([base_row(), base_row(Email="gone@example.com"),
+                         base_row(Email="same@example.com")])
+        self.addCleanup(os.unlink, old)
+        rows = [base_row(Email="JANE@example.com", Tags="repeat",
+                         **{"Accepts Email Marketing": "no",
+                            "Accepts SMS Marketing": "no", "Total Orders": "5"}),
+                base_row(Email="new@example.com"),
+                base_row(Email="same@example.com", Note="ignore")]
+        code, out, _ = self.run_cli(rows, "--diff", old, "--json")
+        baseline, plain, _ = self.run_cli(rows, "--json")
+        self.assertEqual(code, baseline)
+        data = json.loads(out)
+        diff = data.pop("diff")
+        self.assertEqual(data, json.loads(plain))
+        self.assertEqual(diff["added"], ["new@example.com"])
+        self.assertEqual(diff["removed"], ["gone@example.com"])
+        self.assertEqual(list(diff["changed"]), ["jane@example.com"])
+        fields = diff["changed"]["jane@example.com"]
+        self.assertEqual(fields["accepts_email"], {"old": "yes", "new": "no"})
+        self.assertEqual(fields["accepts_sms"]["new"], "no")
+        self.assertEqual(fields["tags"]["new"], "repeat")
+        self.assertEqual(fields["total_orders"]["new"], "5")
+        _, text, _ = self.run_cli(rows, "--diff", old)
+        self.assertIn("jane@example.com: Accepts Email Marketing: yes -> no", text)
+        _, csv_out, _ = self.run_cli(rows, "--diff", old, "--format", "csv")
+        self.assertIn("diff_removed,,gone@example.com", csv_out)
+
+    def test_diff_skips_blank_and_flags_duplicate_emails(self):
+        old, _ = audit_rows([base_row(), base_row(Email="JANE@example.com")])
+        new, _ = audit_rows([base_row(), base_row(Email="")])
+        diff = doc.diff_customers(old, new)
+        self.assertEqual(diff["ambiguous"], ["jane@example.com"])
+        self.assertEqual(diff["added"], [])
+        self.assertEqual(diff["changed"], {})
+
     def test_health_clean_100(self):
         rows, findings = audit_rows([base_row()])
         summary = doc.summarize(rows, findings)
