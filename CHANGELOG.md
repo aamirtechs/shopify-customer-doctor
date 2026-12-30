@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+* Add customer, email consent and SMS consent counts
+  by default address country to text reports and
+  JSON's `summary.consent_by_country`. Missing
+  countries use `(none)`; invalid consent flags do
+  not count as yes. Existing findings and exit codes
+  are unchanged.
 * Matrixify alias set: a Matrixify customers export
   audits without renaming columns. Address columns
   prefixed with `Address:` (Company, Address1,
