@@ -76,6 +76,20 @@ or above the fail level, 2 file or usage error
 Marketing, Total Spent or Total Orders columns, so
 the file is not a Shopify customers export).
 
+Matrixify exports audit without renaming columns
+first. The Matrixify alias set maps the address
+columns prefixed with `Address:` (for example
+`Address: Address1`, `Address: City`,
+`Address: Province Code`, `Address: Country Code`
+and `Address: Zip`) onto the default address
+columns, and the same columns without the colon
+are accepted too. In a Matrixify file a customer
+with several addresses spans several rows; only
+the first address row per customer is audited,
+taken as the default address, and the extra rows
+are not reported as duplicate customers. The
+customer is counted once.
+
 ## Compare two exports
 
 `python3 shopify_customer_doctor.py samples/sample.csv --diff samples/clean.csv`
@@ -236,7 +250,9 @@ comparing exports over time, not a grade.
 * Missing email alone is a warning when a phone
   exists; missing both is an error.
 * Role and disposable email checks are warnings,
-  never errors. They apply only to otherwise valid
+  never errors, so they do not fail a default run.
+  With `--strict` they change the exit code from 0
+  to 1. They apply only to otherwise valid
   email addresses and match case-insensitively.
   The lists are deliberately short, not exhaustive.
   Role matches do not strip plus tags, and domain
@@ -263,6 +279,19 @@ comparing exports over time, not a grade.
   `Default Address Province` and
   `Default Address Country` are accepted as aliases
   for the Code columns.
+* The Matrixify alias set listed under Usage is
+  accepted alongside the native headers. In a
+  Matrixify file only the first address row per
+  customer is audited, as the default address;
+  extra address rows are dropped at load time and
+  never reported as duplicate customers, while a
+  repeat row with no address fields still is. The
+  native one-row-per-customer layout is unchanged.
+* Matrixify `Email Marketing: Status` and
+  `SMS Marketing: Status` columns are accepted in
+  place of the Accepts columns: `subscribed`
+  counts as yes and the other named statuses
+  count as no.
 
 ## Development
 
@@ -270,7 +299,7 @@ comparing exports over time, not a grade.
 python3 -m unittest discover -s tests
 ```
 
-113 tests, zero dependencies. Samples live in
+120 tests, zero dependencies. Samples live in
 `samples/` and are covered by the test suite, so
 the numbers in this README cannot drift silently.
 
