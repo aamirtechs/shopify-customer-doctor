@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+* Add warning-only checks for a short list of role
+  email local parts and disposable email domains.
+  Matches are exact and case-insensitive, and apply
+  only to otherwise valid email addresses. The lists
+  require no network calls or dependencies.
 * Matrixify alias set: a Matrixify customers export
   audits without renaming columns. Address columns
   prefixed with `Address:` (Company, Address1,
